@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --canvas: 246 246 243;
+    --surface: 255 255 255;
+    --subtle: 240 240 236;
+    --line: 228 227 222;
+    --line-strong: 208 207 200;
+    --ink: 26 27 30;
+    --ink-2: 84 86 92;
+    --ink-3: 132 134 140;
+    --accent: 36 82 127;
+    --accent-hover: 28 66 104;
+    --accent-soft: 234 241 248;
+    --accent-ink: 30 70 110;
+    --ok: 28 118 74;
+    --ok-soft: 230 243 235;
+    --warn: 150 90 10;
+    --warn-soft: 251 241 225;
+    --danger: 180 35 24;
+    --danger-soft: 252 236 234;
+    color-scheme: light;
+  }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    @apply bg-canvas text-ink font-sans text-base antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  h1, h2, h3 { @apply text-ink; letter-spacing: -0.01em; }
+  :focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+  ::selection { background: rgb(var(--accent) / 0.18); }
+}
+
+@layer components {
+  .panel { @apply bg-surface border border-line rounded-lg; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+/* Horizontal scrollers must contain their absolutely positioned children (sr-only labels, menus),
+   otherwise those escape the clip and widen the page on phones. */
+.overflow-x-auto { position: relative; }
