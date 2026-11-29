@@ -280,6 +280,42 @@ All routes are under `/api`. Errors come back as `{"detail": "message", "errors"
 
 ---
 
+## Text similarity engine (Module A)
+
+The engine in `backend/app/engine` needs extra packages. It supports **Python 3.10–3.13** (the versions its pinned packages support). The main LMS app still requires Python 3.11 or newer, so use **3.11–3.13** to run both in one environment.
+
+From the `backend` folder, with the virtual environment active:
+
+```powershell
+pip install -r requirements-engine.txt
+```
+
+`requirements-dev.txt` already includes these packages, so you don't need this step if you installed it.
+
+### Clough dataset
+
+Put the Clough dataset in `backend/data/engine/clough`. Subfolders are fine. This folder is ignored by Git, so each person adds their own copy. It needs:
+
+- the answer files (`*_task[a-e].txt`)
+- the source files (`orig_task[a-e].txt`)
+- a plain-text `file_information*` file that gives each answer's file name and category (`non`, `heavy`, `light` or `cut`) on one line. If yours is a spreadsheet, export it as tab-separated text
+
+### Run the experiments
+
+Run both from the `backend` folder:
+
+```powershell
+# TF-IDF baseline on MRPC
+python -m app.engine.evaluation.tfidf_baseline
+
+# Text-cleaning ablation on Clough
+python -m app.engine.evaluation.clough_ablation
+```
+
+The first TF-IDF run needs internet access to download MRPC to `backend/data/engine/mrpc`. The experiments overwrite `tfidf_baseline.json` and `clough_cleaning_ablation.csv` in `backend/results/`.
+
+---
+
 ## Testing
 
 ```powershell
