@@ -1,0 +1,5 @@
+condition,threshold,non_plag_sentences,non_plag_false_positive_sentences,non_plag_false_positive_rate,non_plag_docs_with_false_positive,plag_sentence_flag_rate
+no cleaning,0.8,353,0,0.0,0/38,0.4799357945425361
+"cleaning, MIN_WORDS=3",0.8,349,0,0.0,0/38,0.4893964110929853
+"cleaning, MIN_WORDS=5",0.8,343,0,0.0,0/38,0.4893964110929853
+"cleaning, MIN_WORDS=8",0.8,322,0,0.0,0/38,0.49489795918367346

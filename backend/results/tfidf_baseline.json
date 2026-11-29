@@ -1,0 +1,33 @@
+{
+  "sizes": {
+    "train": 3668,
+    "validation": 408,
+    "test": 1725
+  },
+  "leakage": {
+    "train_validation_pair_overlap": 0,
+    "train_validation_sentence_overlap": 43,
+    "train_test_pair_overlap": 0,
+    "train_test_sentence_overlap": 244,
+    "validation_test_pair_overlap": 0,
+    "validation_test_sentence_overlap": 24
+  },
+  "majority_baseline_test": {
+    "majority_label": 1,
+    "accuracy": 0.664927536231884,
+    "f1": 0.7987465181058496,
+    "roc_auc": 0.5
+  },
+  "tfidf_validation": {
+    "threshold": 0.41,
+    "accuracy": 0.7156862745098039,
+    "f1": 0.826865671641791,
+    "roc_auc": 0.7558000611263928
+  },
+  "tfidf_test": {
+    "threshold": 0.41,
+    "accuracy": 0.7060869565217391,
+    "f1": 0.816636528028933,
+    "roc_auc": 0.7496794707420893
+  }
+}
