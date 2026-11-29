@@ -97,6 +97,66 @@ def test_question_removed_and_min_words():
     assert any(r["text"].startswith("Yes it does") for r in kept)
 
 
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Class-based models generalise better than simple rule systems on unseen data.",
+        "Teacher-student distillation transfers knowledge from a large model to a small one.",
+        "Teacher-Student distillation transfers knowledge to a smaller network",
+        "Batch-normalised networks usually train faster than plain networks",
+        "Teacher- and student-network weights are updated at different rates.",
+        "Class: a blueprint that defines the shared behaviour of its objects.",
+    ],
+)
+def test_boilerplate_keeps_normal_sentences(sentence):
+    assert [r["text"] for r in clean_and_split(sentence, "s", 1)] == [sentence]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Class - models work.",
+        "Teacher - students learn together.",
+        "Class \u2014 models work.",
+    ],
+)
+def test_boilerplate_keeps_short_dash_sentences(sentence):
+    # These are under the default five-word minimum, so min_words=1 isolates the boilerplate filter.
+    texts = [r["text"] for r in clean_and_split(sentence, "s", 1, options=CleaningOptions(min_words=1))]
+    assert texts == [sentence.replace("\u2014", "-")]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Name: Ali Khan",
+        "Roll No: 21K-1234",
+        "Roll No-21K-1234",
+        "Class: BSCS 7A",
+        "Class - BSCS 7A",
+        "Section-A",
+        "name - ali khan",
+        "name - ali khan.",
+        "Name - ali khan.",
+        "Teacher - Dr. Imran Malik.",
+        "Submitted by - ali khan.",
+        "Batch-2021",
+        "Semester:- 7",
+        "Teacher: Dr. Imran Malik",
+        "Submitted by: Ali Khan.",
+        "Date: 12-05-2024",
+        "University: National University of Computer and Emerging Sciences, Karachi Campus",
+        "Name: Ali Khan Roll No: 21K-1234 Class: BSCS Section: A Semester: 7 Date: 12 May 2024",
+    ],
+)
+def test_boilerplate_removes_metadata(line):
+    # min_words=1 and the body check ensure the boilerplate filter itself does the removal.
+    body = "Gradient descent updates every weight to reduce the loss."
+    options = CleaningOptions(min_words=1)
+    texts = [r["text"] for r in clean_and_split(f"{line}\n\n{body}", "s", 1, options=options)]
+    assert texts == [body]
+
+
 def test_raw_keeps_noise():
     pages = ["Header line\nThis sentence has enough words to stay in.\n1", "Header line\nAnother sentence with plenty of words here.\n2"]
     raw = clean_and_split(pages, "s", 1, options=RAW_OPTIONS)

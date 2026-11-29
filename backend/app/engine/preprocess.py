@@ -52,12 +52,24 @@ NUM_CITATION_RE = re.compile(r"\[\d{1,3}(?:\s*[,\u2013-]\s*\d{1,3})*\]")
 AUTHOR_YEAR_RE = re.compile(
     r"\((?:[A-Z][A-Za-z\-']+(?: et al\.)?(?: (?:and|&) [A-Z][A-Za-z\-']+)?,? (?:19|20)\d{2}[a-z]?(?:[;,] ?)?)+\)"
 )
+# A label counts as metadata only when followed by a real separator. An unspaced
+# hyphen is ambiguous ("Section-A" vs "Class-based"), so single-word labels need
+# a code or number after it; multi-word labels such as "Roll No" do not.
 BOILERPLATE_RE = re.compile(
-    r"^\s*(?:name|student name|roll\s*(?:no|number|#)|reg(?:istration)?\s*(?:no|number|#)|seat\s*(?:no|number)|"
-    r"class|section|batch|semester|department|submitted\s+(?:to|by)|prepared\s+by|course(?:\s+(?:title|code|name))?|"
-    r"instructor|teacher|date|university|assignment\s*(?:no|number|#)?)\s*[:\-]",
+    r"\b(?:"
+    r"(?:student name|roll\s*(?:no|number|#)|reg(?:istration)?\s*(?:no|number|#)|seat\s*(?:no|number)|"
+    r"submitted\s+(?:to|by)|prepared\s+by|course\s+(?:title|code|name)|assignment\s*(?:no|number|#))\s*[:\-]|"
+    r"(?:name|class|section|batch|semester|department|course|instructor|teacher|date|university|assignment)"
+    r"(?:\s*:|\s+-|-(?=[\s:]|(?-i:[A-Z]*\d|[A-Z]+\b)))"
+    r")",
     re.I,
 )
+# One word, a dash, then lowercase text: prose if it also ends like a sentence
+# ("Class - models work."), unlike "Class - BSCS 7A" or "name - ali khan".
+# "Name" is excluded because its value is a person, even with a full stop.
+DASH_PROSE_RE = re.compile(r"^(?!(?i:name)\b)\w+\s*-\s+[a-z].*[.!?]$")
+BOILERPLATE_MAX_WORDS = 12
+BOILERPLATE_MAX_WORDS_PUNCTUATED = 4
 QUESTION_LABEL_RE = re.compile(
     r"^\s*(?:question|ques|q|task|problem|exercise|part)\s*[#.]?\s*\d+[a-z]?\s*[:.)\-]?\s*", re.I
 )
@@ -232,6 +244,22 @@ def _alpha_ratio(text: str) -> float:
     return sum(c.isalpha() for c in chars) / len(chars)
 
 
+def _is_boilerplate(sentence: str) -> bool:
+    sentence = sentence.strip()
+    if not BOILERPLATE_RE.match(sentence):
+        return False
+    # One line may hold several fields ("Name: ... Roll No: ..."); each value must be short.
+    values = BOILERPLATE_RE.split(sentence)[1:]
+    if any(len(value.split()) > BOILERPLATE_MAX_WORDS for value in values):
+        return False
+    if len(values) == 1 and DASH_PROSE_RE.match(sentence):
+        return False
+    # Longer text ending like a sentence is prose, e.g. "Class: a blueprint for creating objects."
+    return not (
+        sentence.endswith((".", "!", "?")) and len(values[-1].split()) > BOILERPLATE_MAX_WORDS_PUNCTUATED
+    )
+
+
 def preprocess_sentences(
     pages: list[str] | str,
     question_text: str | None = None,
@@ -256,7 +284,7 @@ def preprocess_sentences(
             sentence = re.sub(r"\s+", " ", sentence).strip()
             if not sentence:
                 continue
-            if opts.strip_boilerplate and (BOILERPLATE_RE.match(sentence) or _alpha_ratio(sentence) < 0.5):
+            if opts.strip_boilerplate and (_is_boilerplate(sentence) or _alpha_ratio(sentence) < 0.5):
                 continue
             if matcher.matches(sentence):
                 continue
