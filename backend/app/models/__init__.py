@@ -4,6 +4,7 @@ from app.models.course import Course, CourseEnrollment, EnrollmentAttempt, Enrol
 from app.models.grade import Grade
 from app.models.auth import AuthSession, LoginAttempt, RegistrationAttempt, PasswordResetToken
 from app.models.enums import GradeStatus, SubmissionStatus, UserRole
+from app.models.similarity import SimilarityCheck
 from app.models.submission import Submission
 from app.models.user import User
 
@@ -20,6 +21,7 @@ __all__ = [
     "LoginAttempt",
     "RegistrationAttempt",
     "PasswordResetToken",
+    "SimilarityCheck",
     "Submission",
     "SubmissionStatus",
     "User",

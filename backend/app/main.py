@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from alembic import command
 from alembic.config import Config
@@ -8,7 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
-from app.routers import auth, courses, student, student_courses, teacher, users
+from app.routers import auth, courses, similarity, student, student_courses, teacher, users
+from app.services.similarity import start_loading_model
 from app.services.storage import ALLOWED_TYPES, ATTACHMENT_TYPES
 from app.services.submissions import MAX_ATTEMPTS
 
@@ -19,7 +21,15 @@ logging.basicConfig(level=logging.INFO)
 _alembic_cfg = Config("alembic.ini")
 command.upgrade(_alembic_cfg, "head")
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    start_loading_model()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title=f"{settings.app_name} API",
     docs_url="/api/docs" if settings.environment != "production" else None,
     openapi_url="/api/openapi.json" if settings.environment != "production" else None,
@@ -81,6 +91,7 @@ app.include_router(student.router)
 app.include_router(student_courses.router)
 app.include_router(teacher.router)
 app.include_router(courses.router)
+app.include_router(similarity.router)
 
 
 @app.get("/api/health", tags=["meta"])
