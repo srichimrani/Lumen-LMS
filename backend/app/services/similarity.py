@@ -2,7 +2,7 @@
 
 The engine packages are optional (requirements-engine.txt), so `app.engine` is only imported
 inside functions. Without them, the rest of the LMS still works and checks return 503.
-Use one server process, because the locks below and ChromaDB only work within one.
+Use one server process, because the lock below and ChromaDB only work within one.
 """
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import hashlib
 import json
 import logging
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
@@ -33,11 +35,26 @@ logger = logging.getLogger(__name__)
 # submissions are indexed again.
 INDEX_VERSION = 1
 
-# Only one check runs at a time, so index updates and searches from different checks don't mix.
-_check_lock = threading.Lock()
-# Held briefly while saving a check or deleting an assignment. This stops a check from saving
-# text from an assignment that was deleted while the check was running.
-saved_checks_lock = threading.Lock()
+_lock = threading.Lock()
+
+
+@contextmanager
+def exclusive_access() -> Iterator[None]:
+    """Only one check or assignment deletion can run at a time. Others get 409 instead of waiting.
+
+    SQLite can reuse a deleted row's ID, possibly for another student and teacher. Deleting an
+    assignment is the only way submissions are deleted, so while this is held, the IDs a check
+    uses can't be deleted or reused. Check access after entering, using freshly loaded rows.
+    """
+    if not _lock.acquire(blocking=False):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "A similarity check or assignment deletion is in progress. Please try again shortly.",
+        )
+    try:
+        yield
+    finally:
+        _lock.release()
 
 
 def build_report(matches: list[SentenceMatches]) -> Report | None:
@@ -110,20 +127,18 @@ class _Work:
         return path, self.student_id, self.assignment_id, self.question, self.content_type
 
 
-def _find_work(db: Session, submission_id: int) -> tuple[_Work, list[_Work], list[int]]:
+def _find_work(db: Session, submission_id: int, teacher_id: int) -> tuple[_Work, list[_Work], list[int]]:
     """Return the submission to check, the latest submissions to index, and the assignments to search.
 
-    The search covers all of the teacher's assignments, including this one, but never another teacher's.
+    Raises 404 unless the submission is to one of this teacher's assignments. The search covers
+    all of the teacher's assignments, including this one, but never another teacher's.
     """
     from app.engine.pipeline import question_text_from_assignment
 
     submission = db.get(Submission, submission_id)
-    if submission is None:
+    if submission is None or submission.assignment.teacher_id != teacher_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Submission not found.")
-    assignments = {
-        a.id: a
-        for a in db.scalars(select(Assignment).where(Assignment.teacher_id == submission.assignment.teacher_id))
-    }
+    assignments = {a.id: a for a in db.scalars(select(Assignment).where(Assignment.teacher_id == teacher_id))}
 
     def work(s: Submission) -> _Work:
         a = assignments[s.assignment_id]  # each submission is cleaned with its own question
@@ -158,32 +173,21 @@ def _update_index(latest: list[_Work], assignment_ids: list[int], embedder: Embe
             store.delete(student=key[0], assignment_id=key[1])
 
 
-def _deleted(db: Session, assignment_ids: list[int]) -> set[int]:
-    """Which of these assignments no longer exist."""
-    return set(assignment_ids) - set(db.scalars(select(Assignment.id).where(Assignment.id.in_(assignment_ids))))
-
-
-def _save(db: Session, submission_id: int, assignment_ids: list[int], matches: list[SentenceMatches]) -> SimilarityCheck:
+def _save(db: Session, submission_id: int, matches: list[SentenceMatches]) -> SimilarityCheck:
     from app.engine.config import EMBEDDING_REVISION
 
     sources = sorted({int(c["source_assignment"]) for m in matches for c in m["candidates"]})
     report = build_report(matches)
-    with saved_checks_lock:
-        exists = db.scalar(select(Submission.id).where(Submission.id == submission_id)) is not None
-        if not exists or _deleted(db, assignment_ids).intersection(sources):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "An assignment was deleted during this check. Please run it again."
-            )
-        check = db.scalar(select(SimilarityCheck).where(SimilarityCheck.submission_id == submission_id))
-        if check is None:
-            check = SimilarityCheck(submission_id=submission_id)
-            db.add(check)
-        check.source_assignment_ids = sources
-        check.matches = matches
-        check.report = report
-        check.model_revision = EMBEDDING_REVISION
-        check.checked_at = utcnow()
-        db.commit()
+    check = db.scalar(select(SimilarityCheck).where(SimilarityCheck.submission_id == submission_id))
+    if check is None:
+        check = SimilarityCheck(submission_id=submission_id)
+        db.add(check)
+    check.source_assignment_ids = sources
+    check.matches = matches
+    check.report = report
+    check.model_revision = EMBEDDING_REVISION
+    check.checked_at = utcnow()
+    db.commit()
     return check
 
 
@@ -195,8 +199,8 @@ def _unavailable(exc: Exception) -> HTTPException:
     )
 
 
-def check_submission(db: Session, submission_id: int) -> SimilarityCheck:
-    """Check a submission and save the result. The caller must check the teacher's access first."""
+def check_submission(db: Session, submission_id: int, teacher_id: int) -> SimilarityCheck:
+    """Check a submission to one of this teacher's assignments and save the result."""
     try:
         from app.engine.embedder import EmbeddingError, ModelUnavailableError
         from app.engine.extractor import ExtractionError
@@ -205,21 +209,16 @@ def check_submission(db: Session, submission_id: int) -> SimilarityCheck:
     except ImportError as exc:
         raise _unavailable(exc) from exc
 
-    # A check can be slow, so release the database connection while waiting and while working.
+    # Forget rows loaded before this point, so _find_work() checks access using current data.
     db.close()
     try:
-        with _check_lock:
+        with exclusive_access():
             embedder, store = get_engine()
-            work, latest, assignment_ids = _find_work(db, submission_id)
-            db.close()
-            try:
-                _update_index(latest, assignment_ids, embedder, store)
-                matches = run_check(*work.engine_args(), assignment_ids, embedder, store)
-                return _save(db, submission_id, assignment_ids, matches)
-            finally:
-                # This check may have indexed an assignment again after it was deleted.
-                for assignment_id in _deleted(db, assignment_ids):
-                    remove_assignment_vectors(assignment_id)
+            work, latest, assignment_ids = _find_work(db, submission_id, teacher_id)
+            db.close()  # a check can be slow, so release the database connection while it works
+            _update_index(latest, assignment_ids, embedder, store)
+            matches = run_check(*work.engine_args(), assignment_ids, embedder, store)
+            return _save(db, submission_id, matches)
     except (ImportError, ModelUnavailableError, VectorStoreUnavailableError) as exc:
         raise _unavailable(exc) from exc
     except (ExtractionError, OSError) as exc:
@@ -240,9 +239,9 @@ def check_submission(db: Session, submission_id: int) -> SimilarityCheck:
 def delete_checks_quoting(db: Session, assignment: Assignment) -> None:
     """Delete saved checks that quote this assignment's submissions. The caller commits.
 
-    Hold `saved_checks_lock` until after the commit. Checks of the assignment's own submissions
-    are deleted by the database. Checks only search one teacher's work, so only that teacher's
-    checks can quote it.
+    Use this inside `exclusive_access()`. Checks of the assignment's own submissions are deleted
+    by the database. Checks only search one teacher's work, so only that teacher's checks can
+    quote it.
     """
     rows = db.execute(
         select(SimilarityCheck.id, SimilarityCheck.source_assignment_ids)
@@ -256,7 +255,10 @@ def delete_checks_quoting(db: Session, assignment: Assignment) -> None:
 
 def remove_assignment_vectors(assignment_id: int) -> None:
     """Remove a deleted assignment's sentences from the index. Never raises an error, because the
-    assignment is already deleted and searches only cover assignments that still exist."""
+    assignment is already deleted and searches only cover assignments that still exist.
+
+    Use this inside `exclusive_access()`, so it can't remove a new assignment that reused the ID.
+    """
     try:
         _, store = get_engine()
         if store.path.exists():  # don't create an index just to delete from it

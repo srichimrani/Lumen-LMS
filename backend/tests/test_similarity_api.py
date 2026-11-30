@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -17,13 +16,15 @@ from docx import Document
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.database import engine as sql_engine
 from app.engine.config import EMBEDDING_REVISION
 from app.engine.embedder import EmbeddingError, ModelUnavailableError
 from app.engine.vectorstore import VectorStoreError, VectorStoreUnavailableError
 from app.main import app
-from app.models import SimilarityCheck
+from app.models import SimilarityCheck, Submission
+from app.routers import similarity as similarity_router
 from app.services import similarity
 from tests.conftest import HEADERS, WordCountEmbedder, make_client
 from tests.test_lms import iso, new_assignment, new_course, setup, student_client, teacher_client, upload
@@ -359,55 +360,106 @@ def test_assignment_can_be_deleted_without_an_index_or_engine(embedder, store, m
     delete_assignment(t, second)
 
 
-def run_during_check(embedder, monkeypatch, text, action):
-    """Run `action` once, the first time `text` is encoded."""
-    real_encode = embedder.encode
-    done = []
+# ---------- Reused IDs ----------
+# SQLite can give a deleted row's ID to a new row, possibly for another student and teacher.
 
-    def encode(texts):
-        if text in texts and not done:
-            done.append(True)
-            action()
-        return real_encode(texts)
-
-    monkeypatch.setattr(embedder, "encode", encode)
-    return done
+def two_teachers():
+    """Teacher A and student X, and teacher B and student Y, each with one assignment."""
+    teacher_b, y = teacher_client("other@uni.edu"), student_client("y@uni.edu")
+    b = new_assignment(teacher_b, new_course(teacher_b, "CS-900", (y,)), title="Lab 9: Other teacher")
+    teacher_a, (x,), _, a = setup()
+    return teacher_a, x, a, teacher_b, y, b
 
 
-def test_text_deleted_during_a_check_is_not_saved(embedder, store, monkeypatch):
-    t, (s1, s2), cid, a = setup(n_students=2)
-    source = new_assignment(t, cid, title="Lab 2: Regularisation")
-    sub = submit(s1, a, KARACHI)
-    submit(s2, source, OVERFIT)
-    # Deleted after its file was read but before it's indexed, so the check indexes it again.
-    done = run_during_check(embedder, monkeypatch, OVERFIT, lambda: delete_assignment(t, source))
-    assert "deleted during this check" in check(t, sub, expected=409)["detail"]
-    assert done
+def test_check_is_never_saved_to_another_students_submission(embedder, monkeypatch):
+    teacher_a, x, a, _, y, b = two_teachers()
+    sub = submit(x, a, OVERFIT)
+    during = {}
+
+    def change_before_saving(_matches):
+        during["deletion"] = teacher_a.delete(f"/api/teacher/assignments/{a['id']}").status_code
+        during["upload"] = submit(y, b, DROPOUT)
+
+    monkeypatch.setattr(similarity, "build_report", change_before_saving)
+    response = teacher_a.post(f"/api/check/{sub}")
+
+    assert saved_check(during["upload"]) is None, "student X's text was saved to student Y's submission"
+    assert during["deletion"] == 409
+    assert during["upload"] != sub
+    assert response.status_code == 200
+    assert [m["sentence"]["text"] for m in saved_check(sub).matches] == [OVERFIT]
+
+
+def test_access_is_checked_again_if_the_submission_id_was_reused(embedder, monkeypatch):
+    teacher_a, x, a, teacher_b, y, b = two_teachers()
+    sub = submit(x, a, OVERFIT)
+    real_check = similarity_router.check_submission
+    reused = []
+
+    def change_after_first_access_check(db, *args, **kwargs):
+        # Keep the old rows in this request's session, so the second access check must not reuse them.
+        old = db.get(Submission, sub)
+        assert old.assignment.id == a["id"]
+        delete_assignment(teacher_a, a)
+        reused.append(submit(y, b, DROPOUT))
+        return real_check(db, *args, **kwargs)
+
+    monkeypatch.setattr(similarity_router, "check_submission", change_after_first_access_check)
+    response = teacher_a.post(f"/api/check/{sub}")
+
+    assert reused == [sub]  # the ID now belongs to student Y's submission to teacher B
+    assert saved_check(sub) is None, "teacher A checked a submission to teacher B"
+    assert response.status_code == 404
+    assert embedder.calls == []
+
+    monkeypatch.setattr(similarity_router, "check_submission", real_check)
+    check(teacher_b, sub)
+    assert [m["sentence"]["text"] for m in saved_check(sub).matches] == [DROPOUT]
+
+
+def test_reused_ids_start_clean_after_a_deletion(embedder, store):
+    teacher_b, y = teacher_client("other@uni.edu"), student_client("y@uni.edu")
+    course_b = new_course(teacher_b, "CS-900", (y,))
+    teacher_a, (x,), _, a = setup()
+    sub = submit(x, a, OVERFIT)
+    check(teacher_a, sub)
+    folder = get_settings().upload_dir / f"assignment_{a['id']}"
+    old_files = list(folder.rglob("*.docx"))
+    assert len(old_files) == 1
+    delete_assignment(teacher_a, a)
     assert saved_check(sub) is None
-    assert store.indexed([source["id"]]) == {}
-    check(t, sub)
-    assert sources(sub) == set()
-
-
-def test_assignment_deleted_during_its_own_check_leaves_nothing_behind(embedder, store, monkeypatch):
-    t, (s1,), _, a = setup()
-    sub = submit(s1, a, OVERFIT)
-    # The file is deleted too, so the check stops before its save step.
-    done = run_during_check(embedder, monkeypatch, OVERFIT, lambda: delete_assignment(t, a))
-    assert t.post(f"/api/check/{sub}").status_code in (409, 422)
-    assert done
-    assert saved_check(sub) is None
+    assert not old_files[0].exists()
     assert store.indexed([a["id"]]) == {}
 
-
-def test_submission_deleted_just_before_saving_is_not_saved(embedder, store, monkeypatch):
-    t, (s1,), _, a = setup()
-    sub = submit(s1, a, OVERFIT)
-    # The report is built after the search and just before saving.
-    monkeypatch.setattr(similarity, "build_report", lambda _matches: delete_assignment(t, a))
-    assert "deleted during this check" in check(t, sub, expected=409)["detail"]
+    b = new_assignment(teacher_b, course_b, title="Lab 9: Other teacher")
+    assert (b["id"], submit(y, b, DROPOUT)) == (a["id"], sub)  # both IDs were reused
     assert saved_check(sub) is None
-    assert store.indexed([a["id"]]) == {}
+    assert teacher_b.get(f"/api/report/{sub}").status_code == 404
+    assert teacher_a.post(f"/api/check/{sub}").status_code == 404
+    check(teacher_b, sub)
+    assert [(m["sentence"]["text"], m["candidates"]) for m in saved_check(sub).matches] == [(DROPOUT, [])]
+
+
+def test_deletion_checks_access_after_getting_the_lock(embedder, monkeypatch):
+    """Otherwise, a teacher could delete another teacher's assignment that reused the ID."""
+    teacher_b, y = teacher_client("other@uni.edu"), student_client("y@uni.edu")
+    course_b = new_course(teacher_b, "CS-900", (y,))
+    teacher_a, _, _, a = setup()
+    real_access = similarity.exclusive_access
+    reused = []
+
+    def change_before_getting_the_lock():
+        if not reused:
+            reused.append(None)  # so the deletion below doesn't do this again
+            delete_assignment(teacher_a, a)
+            reused.append(new_assignment(teacher_b, course_b, title="Lab 9: Other teacher")["id"])
+        return real_access()
+
+    monkeypatch.setattr(similarity, "exclusive_access", change_before_getting_the_lock)
+    response = teacher_a.delete(f"/api/teacher/assignments/{a['id']}")
+    assert reused[1] == a["id"]
+    assert teacher_b.get(f"/api/teacher/assignments/{a['id']}").status_code == 200, "teacher B's assignment was deleted"
+    assert response.status_code == 404
 
 
 # ---------- Simultaneous requests ----------
@@ -424,25 +476,134 @@ def test_database_connection_is_released_during_a_check(embedder, monkeypatch):
     assert in_use == [0, 0]  # indexing, then checking
 
 
-def test_only_one_check_runs_at_a_time(embedder, monkeypatch):
+def pause_first_call(monkeypatch, target, name):
+    """Pause the first call to `target.name` until `resume` is set. Returns (paused, resume)."""
+    paused, resume = threading.Event(), threading.Event()
+    real = getattr(target, name)
+
+    def pausing(*args, **kwargs):
+        if not paused.is_set():
+            paused.set()
+            assert resume.wait(timeout=20)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(target, name, pausing)
+    return paused, resume
+
+
+def test_second_check_is_refused_without_waiting(embedder, monkeypatch):
     t, (s1, s2), _, a = setup(n_students=2)
-    subs = [submit(s1, a, OVERFIT), submit(s2, a, DROPOUT)]
-    real_run = similarity._update_index
-    running = []
-    most = []
-
-    def slow_update(*args):
-        running.append(1)
-        most.append(len(running))
-        time.sleep(0.2)
-        real_run(*args)
-        running.pop()
-
-    monkeypatch.setattr(similarity, "_update_index", slow_update)
+    first, second = submit(s1, a, OVERFIT), submit(s2, a, DROPOUT)
+    paused, resume = pause_first_call(monkeypatch, embedder, "encode")
     with ThreadPoolExecutor(2) as pool:
-        results = list(pool.map(lambda sub: t.post(f"/api/check/{sub}").status_code, subs))
-    assert results == [200, 200]
-    assert most == [1, 1]
+        running = pool.submit(t.post, f"/api/check/{first}")
+        try:
+            assert paused.wait(timeout=10)
+            # If the second check waited for the first, this would time out.
+            refused = pool.submit(t.post, f"/api/check/{second}").result(timeout=5)
+            assert refused.status_code == 409 and "in progress" in refused.json()["detail"]
+            assert not running.done()
+        finally:
+            resume.set()
+        assert running.result(timeout=10).status_code == 200
+    assert saved_check(first) is not None
+    assert saved_check(second) is None
+    check(t, second)
+
+
+@pytest.mark.parametrize("stage", ["indexing", "searching", "saving"])
+def test_deletion_during_a_check_is_refused_and_changes_nothing(embedder, store, monkeypatch, stage):
+    t, (s1, s2), _, a = setup(n_students=2)
+    sub = submit(s1, a, OVERFIT)
+    submit(s2, a, DROPOUT)
+    check(t, sub)
+    submit(s2, a, BACKPROP)  # gives the next check something to index
+    folder = get_settings().upload_dir / f"assignment_{a['id']}"
+
+    def state():
+        return (
+            t.get(f"/api/teacher/assignments/{a['id']}").status_code,
+            len(t.get("/api/teacher/submissions").json()),
+            sorted(folder.rglob("*.docx")),
+            saved_check(sub).checked_at,
+            store.indexed([a["id"]]),
+        )
+
+    attempts = []
+
+    def try_to_delete():
+        if not attempts:
+            unchanged = state()
+            attempts.append(t.delete(f"/api/teacher/assignments/{a['id']}").status_code)
+            assert state() == unchanged
+            assert unchanged[:2] == (200, 3) and len(unchanged[2]) == 3 and len(unchanged[4]) == 2
+
+    target, name = {
+        "indexing": (store, "upsert"), "searching": (store, "query"), "saving": (similarity, "build_report"),
+    }[stage]
+    real = getattr(target, name)
+    monkeypatch.setattr(target, name, lambda *args, **kwargs: try_to_delete() or real(*args, **kwargs))
+
+    check(t, sub)
+    assert attempts == [409]
+    assert sources(sub) == {(s2.user_id, a["id"])}
+
+    delete_assignment(t, a)  # works once the check has finished
+    assert saved_check(sub) is None
+    assert not list(folder.rglob("*.docx"))
+    assert store.indexed([a["id"]]) == {}
+
+
+def test_checks_and_deletions_are_refused_until_a_deletion_has_cleaned_up(embedder, store, monkeypatch):
+    t, (s1,), cid, a = setup()
+    other = new_assignment(t, cid, title="Lab 2: Regularisation")
+    submit(s1, a, OVERFIT)
+    sub = submit(s1, other, DROPOUT)
+    check(t, sub)
+    embedder.calls.clear()
+    # Pause while removing vectors, which is the last step and comes after the database commit.
+    paused, resume = pause_first_call(monkeypatch, store, "delete")
+    with ThreadPoolExecutor(2) as pool:
+        deleting = pool.submit(t.delete, f"/api/teacher/assignments/{a['id']}")
+        try:
+            assert paused.wait(timeout=10)
+            assert t.get(f"/api/teacher/assignments/{a['id']}").status_code == 404
+            refused_check = pool.submit(t.post, f"/api/check/{sub}").result(timeout=5)
+            refused_deletion = pool.submit(t.delete, f"/api/teacher/assignments/{other['id']}").result(timeout=5)
+            assert (refused_check.status_code, refused_deletion.status_code) == (409, 409)
+            assert not deleting.done()
+        finally:
+            resume.set()
+        assert deleting.result(timeout=10).status_code == 200
+    assert embedder.calls == []
+    assert store.indexed([a["id"]]) == {}
+    check(t, sub)
+    delete_assignment(t, other)
+
+
+def test_lock_is_released_after_a_refused_or_failed_request(embedder, monkeypatch):
+    t, (s1,), _, a = setup()
+    sub = submit(s1, a, OVERFIT)
+
+    def broken(*_args):
+        raise RuntimeError("unexpected error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(similarity, "build_report", broken)
+        with pytest.raises(RuntimeError, match="unexpected error"):
+            t.post(f"/api/check/{sub}")
+    check(t, sub)
+
+    assert t.delete(f"/api/teacher/assignments/{a['id'] + 100}").status_code == 404
+    check(t, sub)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(similarity, "delete_checks_quoting", broken)
+        with pytest.raises(RuntimeError, match="unexpected error"):
+            t.delete(f"/api/teacher/assignments/{a['id']}")
+    assert saved_check(sub) is not None  # nothing was deleted
+    check(t, sub)
+    delete_assignment(t, a)
 
 
 # ---------- Errors ----------

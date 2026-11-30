@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api", tags=["similarity"], dependencies=[Depends(req
 @router.post("/check/{submission_id}", response_model=CheckOut)
 def check(submission_id: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
     _own_submission(db, teacher, submission_id)
-    saved = check_submission(db, submission_id)
+    saved = check_submission(db, submission_id, teacher.id)
     return CheckOut(
         submission_id=saved.submission_id,
         checked_at=saved.checked_at,
