@@ -18,7 +18,7 @@ from app.schemas.common import Message
 from app.schemas.dashboard import StudentPerformance, StudentPerformanceRow, TeacherDashboard
 from app.schemas.submission import TeacherSubmissionOut
 from app.schemas.user import CourseTag, StudentListItem
-from app.services import storage
+from app.services import similarity, storage
 from app.services.lms import (
     assignment_stats, attempt_counts, course_students, grades_for, latest_submissions, related_student_ids, teacher_course_ids, work_state,
 )
@@ -181,12 +181,15 @@ def unpublish(assignment_id: int, teacher: User = Depends(require_teacher), db: 
 
 @router.delete("/assignments/{assignment_id}", response_model=Message)
 def delete_assignment(assignment_id: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
-    a = _own_assignment(db, teacher, assignment_id)
-    paths = [s.file_path for s in a.submissions] + [f.file_path for f in a.attachments]
-    db.delete(a)
-    db.commit()
-    for p in paths:
-        storage.delete_file(p)
+    with similarity.exclusive_access():
+        a = _own_assignment(db, teacher, assignment_id)
+        paths = [s.file_path for s in a.submissions] + [f.file_path for f in a.attachments]
+        similarity.delete_checks_quoting(db, a)
+        db.delete(a)
+        db.commit()
+        for p in paths:
+            storage.delete_file(p)
+        similarity.remove_assignment_vectors(assignment_id)
     return Message(message="Assignment deleted.")
 
 

@@ -8,6 +8,9 @@ __pycache__/
 backend/data/
 backend/.env
 
+# Downloaded ML models. Keep the leading slash so backend/app/models/ (source code) is not ignored.
+/backend/models/
+
 # Frontend
 frontend/node_modules/
 frontend/dist/
