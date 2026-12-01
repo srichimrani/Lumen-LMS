@@ -1,21 +1,22 @@
 # Lumen LMS
 
-A learning management system for a university Deep Learning course. Teachers create courses, enroll students, publish assignments with reference files, review and preview submissions, and grade them with marks and feedback. Students find and enroll in courses (directly or with an enrollment code), see the work for their courses, submit PDF or DOCX files, and get their grades and feedback back.
+A learning management system for a university Deep Learning course. Teachers create courses, enroll students, publish assignments with reference files, review and preview submissions, grade work, and manually run sentence-level similarity checks. Students find and enroll in courses, submit PDF or DOCX files, and view released grades and feedback.
 
-This is the **foundation** of the project "AI-Powered LMS with Assignment Similarity Detection". It has **no AI, ML or similarity features** on purpose. The submission pipeline is built so those can be added later (see [Future AI integration](#future-ai-integration)).
+The project includes three similarity modules alongside the LMS: Module A extracts and cleans submission text, Module B retrieves similar sentences using lexical and MiniLM scores, and Module C labels matches and builds teacher-review reports. Similarity results are signals for review, not findings of plagiarism.
 
 | Layer    | Technology |
 |----------|------------|
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS 3, React Router 6, Lucide icons |
 | Backend  | Python 3.11+, FastAPI, SQLAlchemy 2, Pydantic 2, Alembic |
 | Database | SQLite (one file, `backend/data/lms.db`) |
+| Similarity | PyMuPDF and python-docx, scikit-learn, sentence-transformers, PyTorch, ChromaDB |
 | Auth     | Argon2id password hashes, server-side sessions in httpOnly cookies |
 
 ---
 
 ## Quick start (Windows)
 
-**Easiest:** unzip the project and double-click `start-windows.bat`. It checks for Python and Node.js, installs packages, creates the database (adding demo accounts on the first run and printing their passwords), starts both servers in their own windows and opens http://localhost:5173. Run it again any time to restart. The manual steps below do the same thing.
+**Fastest for the LMS:** double-click `start-windows.bat`. It checks for Python and Node.js, installs the core backend packages, creates or upgrades the database, adds demo data on a fresh database, starts both servers, and opens http://localhost:5173. The script does **not** install the optional similarity-engine packages or download the embedding model; follow [Similarity engine setup](#similarity-engine-setup) to enable similarity checks. Demo passwords are printed and saved in `backend\data\demo-accounts.txt`; keep that file private.
 
 You need **Python 3.11 or newer** and **Node.js 20 or newer**. Check with `python --version` and `node --version`.
 
@@ -24,15 +25,15 @@ You need **Python 3.11 or newer** and **Node.js 20 or newer**. Check with `pytho
 ```powershell
 cd backend
 python -m venv .venv
-.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-pip install -r requirements.txt
-copy .env.example .env
-python -m app.cli init-db            # creates backend\data\lms.db
-python -m app.cli create-teacher     # optional: teachers can also register at /teacher/register
-uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+python -m app.cli init-db
+python -m app.cli create-teacher     # optional; teachers may also register in the app
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-The API runs at http://127.0.0.1:8000. Interactive API docs are at http://127.0.0.1:8000/api/docs.
+`init-db` applies all Alembic migrations; the backend also upgrades the schema to the latest migration on startup. The default SQLite file is `backend\data\lms.db`. The API runs at http://127.0.0.1:8000, with interactive API docs at http://127.0.0.1:8000/api/docs in development.
 
 ### 2. Frontend (second terminal)
 
@@ -42,7 +43,18 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173**. The dev server forwards `/api` to the backend, so the browser sees a single site and the session cookie just works.
+Open **http://localhost:5173**. Vite proxies `/api` requests to the backend at http://127.0.0.1:8000 for local development.
+
+### Similarity engine setup
+
+From `backend` with its virtual environment active, install the optional engine dependencies and prepare the pinned MiniLM model. The model preparation step needs internet access the first time; later runs load it from local files.
+
+```powershell
+python -m pip install -r requirements-engine.txt
+python -m app.engine.embedder
+```
+
+The model is stored under `backend\models\all-MiniLM-L6-v2`. Similarity checks are teacher-triggered from an assignment's Similarity overview or a submission's report. Run one backend process: the in-process lock and local ChromaDB store are not shared across multiple server processes. Without the engine packages or complete model files, the rest of the LMS can still run, but similarity checks are unavailable.
 
 ### Signing in
 
@@ -60,10 +72,6 @@ python -m app.cli seed-demo
 ```
 
 This adds one demo teacher (`dr.imran.malik@faculty.example.edu`), a course **CS-471 Deep Learning** with three enrolled students, and four published assignments. **Random passwords are printed once in the terminal.** Skip this step if you want an empty system.
-
-### macOS / Linux
-
-Same steps. Activate the environment with `source .venv/bin/activate` and use `cp` instead of `copy`.
 
 ---
 
@@ -94,6 +102,7 @@ Same steps. Activate the environment with `source .venv/bin/activate` and use `c
 - **Draft / publish / unpublish**: drafts and unpublished assignments are invisible to students (the server returns 404 to them). Edit and delete with confirmation; deleting removes submissions, grades and stored files
 - **Assignment page with roster**: every enrolled student with their state (**Submitted, Late, Not submitted, Missing, Graded**), filters for Needs grading, Graded, Not submitted and Late, completion progress and an average mark
 - **Grading**: preview PDFs in the browser or download, enter marks out of the maximum and written feedback, then **Save as in review** (hidden from the student) or **Release grade** (visible to the student). Grades can be edited later. The server rejects marks above the maximum and lowering an assignment's maximum below an existing grade
+- **Similarity checks**: run a check on demand from an assignment's Similarity overview or a submission's report; review per-sentence labels, scores, and the strongest matching source work
 - Submissions: filter by assignment, latest attempt or all attempts, search, download, grade column
 - Submission detail: student, file, size, type, attempt, on-time or late timing, SHA-256 hash, all attempts by that student, preview button and grading panel
 - **Students**: the students in your classes (enrolled in one of your courses or who submitted to you), with course tags. Because anyone can register as a teacher, teachers never see the full list of registered students; a student page with completion and performance across your assignments (submitted, missing, graded, average), and enroll into a course from there
@@ -129,12 +138,22 @@ backend/
       users.py           profile update, change password
       student.py         student dashboard, assignments, submissions, downloads
       teacher.py         teacher dashboard, assignment CRUD, submissions, students
+      similarity.py      teacher-triggered checks and saved similarity reports
     services/
       storage.py         File validation and disk storage
-      submissions.py     Submission rules (deadline, attempts) + extension hook
+      submissions.py     Submission rules (deadline, attempts)
+      similarity.py      Check coordination, indexing, persistence and report validation
       email.py           SMTP delivery
+    engine/
+      extractor.py       PDF/DOCX text extraction (Module A)
+      preprocess.py      Text cleaning and sentence splitting (Module A)
+      retrieval.py       Sentence embedding and nearest-match retrieval (Module B)
+      similarity.py      Exact/Paraphrase/Original sentence labels (Module C)
+      aggregate.py       Per-submission report construction (Module C)
+      evaluation/        MRPC and Clough evaluation tools
   alembic/               Database migrations
   tests/                 pytest suite (auth, permissions, uploads, CRUD)
+  models/                Locally prepared, revision-pinned MiniLM model
 frontend/
   src/
     lib/api.ts           Central API client (all HTTP calls live here)
@@ -166,18 +185,21 @@ SQLite with foreign keys on. Every timestamp is stored in UTC, and the frontend 
 | `auth_sessions` | Login sessions | `token_hash` (SHA-256, unique), `expires_at`, `revoked_at`, `last_used_at`, `user_agent` |
 | `login_attempts` | Failed sign-ins for throttling | `email`, `ip_address`, `created_at` |
 | `registration_attempts` | New accounts, for sign-up throttling | `ip_address`, `created_at` |
+| `similarity_checks` | Latest saved similarity check for a submission | `matches`, Module C `report`, source assignment IDs, model revision, `checked_at` |
 
 **Changes from the suggested schema**
 
 - `auth_sessions.refresh_token_hash` is named `token_hash`. The design uses one opaque session token instead of JWT access and refresh tokens. That keeps it simple and lets sign-out and password changes revoke a session immediately on the server.
-- `submissions` has extra columns. `attempt` keeps resubmissions as history instead of overwriting. `file_size`, `content_type` and `sha256` let a future analysis service process files without opening the upload request again. The `sha256` column also detects byte-identical files.
+- `submissions` has extra columns. `attempt` keeps resubmissions as history instead of overwriting. `file_size`, `content_type` and `sha256` describe the stored upload; the content fingerprint is also used to decide whether its sentence index needs refreshing.
 - `assignments.allow_late_submissions` lets a teacher keep an assignment open after its deadline. Those submissions are stored with status `late`.
 - `users.is_active` makes it possible to disable an account without deleting its history.
 - `login_attempts` is new. It supports brute-force throttling.
 
 **Files** are saved under `backend/data/uploads/assignment_<id>/<random>.pdf|docx`. The database keeps only the path and metadata, never the file contents. Original file names are only shown to users and are never used as paths.
 
-**Migrations.** `python -m app.cli init-db` runs `alembic upgrade head` (`start-windows.bat` does this on every start). Migration `0002_courses_grading` upgrades an existing database in place: for each teacher it creates a course **GEN · General**, moves their existing assignments into it, marks those assignments published, and enrolls all existing students, so nothing disappears for anyone. Migration `0003_teacher_signup` adds `users.department` and the `registration_attempts` table. Migration `0004_course_self_enrollment` adds the enrollment settings; **existing courses start with enrollment closed**, so a teacher opens them from Enrollment settings when ready. Migration `0005_enrollment_status` adds the enrollment status; every existing enrollment becomes `active`. After changing a model, create a migration:
+**Similarity data** is saved separately: sentence vectors live in the local ChromaDB store under `backend\data\chroma`; each check's matches and report are stored in `similarity_checks`. A teacher must start a check manually; submissions are not analyzed automatically when uploaded.
+
+**Migrations.** `python -m app.cli init-db` runs `alembic upgrade head` (`start-windows.bat` also invokes it). Migration `0002_courses_grading` upgrades an existing database in place: for each teacher it creates a course **GEN · General**, moves their existing assignments into it, marks those assignments published, and enrolls all existing students. Migration `0003_teacher_signup` adds `users.department` and the `registration_attempts` table. Migration `0004_course_self_enrollment` adds enrollment settings; **existing courses start with enrollment closed**, so a teacher opens them from Enrollment settings when ready. Migration `0005_enrollment_status` adds enrollment status; existing enrollments become `active`. Migration `0006_similarity_checks` adds saved similarity-check results. After changing a model, create a migration:
 
 ```powershell
 alembic revision --autogenerate -m "describe change"
@@ -235,9 +257,11 @@ See `backend/.env.example`, which has a comment on each variable. The main ones:
 | `COOKIE_SECURE` | `false` | Set `true` when served over HTTPS |
 | `RESET_TOKEN_MINUTES` | `30` | How long a reset link is valid |
 | `RESET_LINK_CONSOLE_FALLBACK` | `false` | Dev only: print reset links when SMTP is off (`.env.example` turns it on) |
+| `SIMILARITY_EXACT_THRESHOLD` | `0.80` | Provisional wording-similarity threshold for the Exact label |
+| `SIMILARITY_PARAPHRASE_THRESHOLD` | `0.74` | Provisional MiniLM cosine threshold for the Paraphrase label |
 | `SMTP_*` | empty | Email delivery |
 
-`frontend/.env.example` covers the two optional frontend variables.
+`frontend/.env.example` covers optional Vite proxy/API variables. Engine paths and the pinned model revision are defined in `backend/app/engine/config.py`; the model is loaded locally after preparation.
 
 ---
 
@@ -277,42 +301,41 @@ All routes are under `/api`. Errors come back as `{"detail": "message", "errors"
 | PUT | `/teacher/assignments/{id}/grades/{student_id}` | teacher (owner) |
 | GET | `/teacher/submissions?assignment_id=&student_id=&latest_only=` | teacher |
 | GET | `/teacher/submissions/{id}`, `/teacher/submissions/{id}/file?inline=` | teacher (owner) |
+| POST | `/check/{submission_id}` | teacher (owner of submission) |
+| GET | `/report/{submission_id}` | teacher (owner of submission) |
+| GET | `/teacher/assignments/{assignment_id}/similarity` | teacher (owner of assignment) |
 
 ---
 
-## Text similarity engine (Module A)
+## Modules A, B and C
 
-The engine in `backend/app/engine` needs extra packages. It supports **Python 3.10–3.13** (the versions its pinned packages support). The main LMS app still requires Python 3.11 or newer, so use **3.11–3.13** to run both in one environment.
+Similarity checks are initiated by a teacher; they do not run automatically when a student uploads work.
 
-From the `backend` folder, with the virtual environment active:
+- **Module A — extraction and cleaning:** reads text-based PDF and DOCX submissions, removes configured boilerplate such as assignment prompts, headers/footers, references and citations, then splits the remaining text into sentences. Scanned or image-only PDFs are not supported.
+- **Module B — retrieval:** encodes sentences with the pinned `sentence-transformers/all-MiniLM-L6-v2` model (revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`) and stores sentence vectors in local ChromaDB. It compares a submission with up to five closest sentences from the latest indexed submissions for that teacher's assignments, excluding the submitting student's own work and other teachers' work.
+- **Module C — labels and report:** evaluates a character n-gram wording score (3–5 character n-grams) alongside MiniLM cosine similarity, labels each sentence `Exact`, `Paraphrase` or `Original`, records its strongest matching source when present, and aggregates the percentages of sentences marked similar or new. The teacher can inspect the sources, sentences, labels and scores in the report.
 
-```powershell
-pip install -r requirements-engine.txt
-```
+The provisional thresholds are **Exact 0.80** (wording score) and **Paraphrase 0.74** (MiniLM cosine score). They measure different things and must not be compared to each other. `Original` means neither threshold was reached; it does not prove a sentence is original. Every report is a review aid, not a plagiarism decision.
 
-`requirements-dev.txt` already includes these packages, so you don't need this step if you installed it.
+## MRPC evaluation
 
-### Clough dataset
+The completed Module C Phase B evaluation used GLUE's MRPC splits from `nyu-mll/glue`, dataset revision `bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c`: 3,668 training pairs, 408 validation pairs, and 1,725 test pairs. The MiniLM model was pretrained and not fine-tuned. TF-IDF was fit on the training split; thresholds and the Hybrid weight were selected on GLUE's validation split, except Exact 0.80, which is a provisional design choice. No setting was selected using the final test labels.
 
-Put the Clough dataset in `backend/data/engine/clough`. Subfolders are fine. This folder is ignored by Git, so each person adds their own copy. It needs:
+The evaluation compared TF-IDF, MiniLM cosine similarity, a Hybrid score (0.7 TF-IDF + 0.3 MiniLM), the app's actual Module C decision rule, and a majority-class baseline. The primary model rows below use their validation-selected F0.5 thresholds; positive means “paraphrase.” Confusion counts are TN/FP/FN/TP.
 
-- the answer files (`*_task[a-e].txt`)
-- the source files (`orig_task[a-e].txt`)
-- a plain-text `file_information*` file that gives each answer's file name and category (`non`, `heavy`, `light` or `cut`) on one line. If yours is a spreadsheet, export it as tab-separated text
+| Method | Precision | Recall | F1 | F0.5 | Accuracy | False-positive rate | Confusion (TN/FP/FN/TP) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| TF-IDF (threshold 0.64) | 0.789 | 0.735 | 0.761 | 0.778 | 0.693 | 0.389 | 353 / 225 / 304 / 843 |
+| MiniLM (threshold 0.74) | 0.773 | 0.794 | 0.783 | 0.777 | 0.708 | 0.464 | 310 / 268 / 236 / 911 |
+| Hybrid (threshold 0.68) | 0.802 | 0.731 | 0.765 | 0.787 | 0.701 | 0.358 | 371 / 207 / 308 / 839 |
+| App rule (Exact 0.80, Paraphrase 0.74) | 0.772 | 0.813 | 0.792 | 0.780 | 0.716 | 0.478 | 302 / 276 / 214 / 933 |
+| Majority baseline | 0.665 | 1.000 | 0.799 | 0.713 | 0.665 | 1.000 | 0 / 578 / 0 / 1,147 |
 
-### Run the experiments
+ROC-AUC was 0.749679 for TF-IDF, 0.736258 for MiniLM, 0.764195 for Hybrid and 0.500000 for the constant majority baseline. The app decision rule has no ROC-AUC because it does not produce one continuous score. The saved metrics and confusion matrices were independently recalculated from `backend/results/mrpc_test_predictions.csv` and matched `backend/results/mrpc_test.json`; the original test CSV was not reprocessed for that audit.
 
-Run both from the `backend` folder:
+The protocol also checks duplicate/sentence overlap among splits and uses 10,000 seeded bootstrap resamples grouped by shared sentences for method comparisons. These are paraphrase-classification results, not plagiarism-detection performance. MRPC is news text and has only binary paraphrase labels; it cannot validate the app's three labels or Exact threshold. Each MRPC pair has only one possible match, so the app-rule comparison exercises Module C's labels, not the full LMS retrieval workflow. TF-IDF and majority test analyses had been run twice before the final evaluation, and some TF-IDF results were seen during planning; TF-IDF is not an untouched test exposure. The cached Arrow dataset is associated with the required revision, but the upstream source Parquet checksum was null, so byte-level authenticity could not be independently verified offline. Additional F1-threshold runs and overlap analyses are recorded in `backend/results/mrpc_test.json`.
 
-```powershell
-# TF-IDF baseline on MRPC
-python -m app.engine.evaluation.tfidf_baseline
-
-# Text-cleaning ablation on Clough
-python -m app.engine.evaluation.clough_ablation
-```
-
-The first TF-IDF run needs internet access to download MRPC to `backend/data/engine/mrpc`. The experiments overwrite `tfidf_baseline.json` and `clough_cleaning_ablation.csv` in `backend/results/`.
+The Clough corpus is not present in this checkout, so its end-to-end dataset evaluation is unavailable. A saved text-cleaning ablation CSV exists, but it is not a completed end-to-end Clough evaluation.
 
 ---
 
@@ -320,28 +343,20 @@ The first TF-IDF run needs internet access to download MRPC to `backend/data/eng
 
 ```powershell
 cd backend
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-The 54 backend tests cover:
-- registration validation, duplicate emails, Argon2id hashing
-- teacher self-registration: teacher role assigned, `role` field ignored, validation, duplicates across roles, rate limiting, password reset, and no way to change role through the profile
-- unenrollment: history kept (submissions, grades, feedback), read-only access to own past work, submitting refused, counts updated, re-enrolling reuses the single record, code and closed-course rules on rejoin, teacher removal recorded, and only the student themselves can unenroll
-- course self-enrollment: open course, code-protected course (wrong code refused, case-insensitive match), codes never in any API response and stored hashed, wrong-code throttling, closed courses hidden and refused, duplicates refused, teachers changing codes and settings, and only students able to enroll
-- sign-in portal checks (a student refused on the teacher portal and the reverse), sign-in throttling, sign-out revoking the session on the server, the CSRF header check
-- change password, profile updates
-- reset tokens: single use, expiry, newer links cancelling older ones, and "unavailable" mode
-- role restrictions both ways, and teachers isolated from each other's assignments
-- assignment CRUD and validation
-- courses and enrollment, teachers isolated from each other's courses and rosters
-- drafts and unpublished work hidden from students, unenrolled students locked out
-- per-assignment file types, reference attachments, inline PDF preview
-- grading: in review vs released, marks above the maximum rejected, resubmission locked after grading, missing work, students only seeing their own released grades
-- uploads: wrong type, fake PDF or DOCX, empty file, too large, late and closed deadlines, resubmissions
-- downloads only by the owner, and cascading deletes that remove the files too
+The backend tests cover LMS API behavior and the engine's focused unit/evaluation paths. The final MRPC evaluation script has synthetic/mock tests; running the test suite is not the same as running `--final-test`.
 
-The frontend passes `npm run build`, which includes the TypeScript check. It was also tested end to end in a real browser. That run registered a student, submitted, resubmitted and made a late submission, edited the profile, changed and reset the password, and signed out. It then signed in as a teacher, created, edited and deleted an assignment, reviewed and downloaded submissions, and checked the students list. A second browser run used a new teacher created with the CLI and two separately registered students: it created a course, enrolled both students, saved a draft with a reference file, published it, submitted as one student, filtered the roster, previewed the PDF, saved a grade in review and then released it, and checked that the other student could see neither the grade nor the file. A third run registered a teacher through **Register as Teacher**, signed out and back in, was refused on Student sign in, reset the password from the teacher portal, and enrolled a newly registered student by email. A fourth run covered self-enrollment: a teacher created an open course, a code-protected course and a closed one; a student searched, enrolled directly in the open course, was refused with a wrong code and then enrolled with the right one; a second student's direct API attempts without a code, with a wrong code or on the closed course were all refused; the teacher changed the code and then closed enrollment. A fifth run followed the unenroll workflow: explore, enroll, submit and get graded, unenroll with a confirmation, check the count and the teacher's view, check the work and grade were kept, and enroll again. Mobile layouts were checked as well.
+Run frontend tests, lint, and the TypeScript/production build from `frontend`:
+
+```powershell
+npm install
+npm test
+npm run lint
+npm run build
+```
 
 ---
 
@@ -357,20 +372,13 @@ For a real deployment, put both behind one reverse proxy on HTTPS: `/` serves `f
 
 ---
 
-## Future AI integration
-
-There is no AI code in the project yet. These parts are ready for it:
-
-- **One hook for new submissions.** `app/services/submissions.py → on_submission_created()` runs after a submission is saved, and does nothing today. A similarity service can queue work from there without changing the upload endpoint.
-- **Submissions are self-contained.** Each row has the stored file path, content type, size and SHA-256, so a background worker can find and read files without involving the API.
-- **Storage is separate.** `services/storage.py` owns file paths, so moving to object storage or adding text extraction is a change in one place.
-- **Results get their own table.** A future `similarity_reports` table (`submission_id` → `submissions.id`) can hold analysis output, with no changes to existing tables. A teacher page such as `/teacher/submissions/:id/report` fits next to the existing submission detail page.
-- **The frontend isn't tied to a model.** It only talks to `lib/api.ts`. A future report endpoint gets one new function there and one new page.
-
----
-
 ## Limitations and next steps
 
+- **MRPC is not an LMS plagiarism benchmark.** It is a binary paraphrase dataset of news sentences, not student submissions; its scores do not establish plagiarism-detection accuracy or student false-positive rates.
+- **Clough dataset evaluation is unavailable.** The corpus files are not included in this checkout. The existing cleaning-ablation CSV does not replace an end-to-end evaluation.
+- **TF-IDF test exposure:** test analyses and some results predate the final run, so TF-IDF results are not from a previously untouched test set.
+- **Thresholds remain provisional.** Exact 0.80 is an unvalidated design choice; Paraphrase 0.74 was selected on MRPC validation news text. Neither threshold is validated as appropriate for student work. Teachers must review matches.
+- **Dataset authenticity limitation:** the cached MRPC revision could be associated with the required Hugging Face revision, but the source Parquet checksum was null, so upstream byte-level authenticity could not be independently confirmed offline.
 - **Enrollment history** keeps the latest stint only: re-enrolling resets the enrollment date, and earlier leave dates aren't kept.
 - **Codes can't be shown again.** Because only a hash is stored, a teacher who forgets a code sets a new one.
 - **One grade per student per assignment.** There are no rubrics, grade export (CSV) or weighted course totals yet.

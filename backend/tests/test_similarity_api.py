@@ -83,7 +83,8 @@ def sources(submission_id):
 
 # ---------- Checks and reports ----------
 
-def test_check_saves_matches_and_report_waits_for_module_c(embedder):
+def test_check_saves_matches_and_report_waits_for_module_c(embedder, monkeypatch):
+    monkeypatch.setattr(similarity, "build_report", lambda matches: None)  # like checks saved before Module C
     t, (s1, s2), _, a = setup(n_students=2)
     submit(s2, a, f"{OVERFIT} {KARACHI}")
     sub = submit(s1, a, f"{BACKPROP} {OVERFIT}")

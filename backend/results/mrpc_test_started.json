@@ -1,0 +1,58 @@
+{
+  "started_at": "2026-12-01T20:19:42.805271+00:00",
+  "note": "The test data passed both fingerprints and integrity checks before this record. Count the test as started, even if there are no results. Don't run it again without approval, and report every run.",
+  "protocol_sha256": "bd96f3c96f2bb49584eb7ff6afeb8c39c96067352bee33b43f926b2796a46440",
+  "test_csv_sha256": "e7af84dbcd962b2299bb68fd24ddf41ef8faf1b1213bae195394090a678a3dac",
+  "test_data_sha256": "e7af84dbcd962b2299bb68fd24ddf41ef8faf1b1213bae195394090a678a3dac",
+  "code_sha256": {
+    "evaluation/final_mrpc_test.py": "b4f3b27bc0af0ddabb03fafab5ffa418e9cc8ebb02ce40c7147b71a98a996eae",
+    "evaluation/compare_methods.py": "6f47ae851a4277b6e7587c01d2094a0f88bdb670b989442746febcf737c21125",
+    "evaluation/compare_seeds.py": "501cb001c6f3c69e1cabf898a847065bebb22ed869ff8ded42ace12b9b99d648",
+    "evaluation/metrics.py": "c2f811757c96eb0e8c8ba1b3408adf5004e522542392e17863af9b221c47b7ef",
+    "data/loaders.py": "ec54ef5596b0aca1e6e5393c26d374128cfe75f24877b7861bc5ff1e3d71f0ea",
+    "config.py": "2acb085fadf397e070452c76f8e5b98ab5533940f31ecf898c05f3c8f103dcfa",
+    "contracts.py": "141e97437145b29e532f2a00d0e445da296253207781e34d2993a92c0981e72c",
+    "similarity.py": "95811e3206d57ef6da04fd721a9852d45c037f5e2d2e459a4ca2bb04ad4c292b",
+    "lexical.py": "62f29ed132f2763f169fd058b0faf090cff062f48644c64218a1527409ed49a8",
+    "embedder.py": "578d700d8ecbfac66f29b7612ccb682208e4e906f839c3ded2e92e7365d772c6"
+  },
+  "settings": {
+    "weights_and_thresholds": {
+      "tfidf_f1": [
+        1.0,
+        0.41
+      ],
+      "tfidf_f0_5": [
+        1.0,
+        0.64
+      ],
+      "minilm_f1": [
+        0.0,
+        0.57
+      ],
+      "minilm_f0_5": [
+        0.0,
+        0.74
+      ],
+      "hybrid_f1": [
+        0.7,
+        0.52
+      ],
+      "hybrid_f0_5": [
+        0.7,
+        0.68
+      ]
+    },
+    "app_exact": 0.8,
+    "app_paraphrase": 0.74
+  },
+  "environment": {
+    "python": "3.13.4",
+    "numpy": "2.1.3",
+    "pandas": "2.2.3",
+    "scikit-learn": "1.5.2",
+    "sentence-transformers": "3.4.1",
+    "torch": "2.6.0",
+    "transformers": "4.49.0"
+  }
+}

@@ -1,4 +1,4 @@
-import type { StudentAssignment, SubmissionStatus, WorkState } from "../../lib/types";
+import type { SimilarityLabel, SimilaritySummary, StudentAssignment, SubmissionStatus, WorkState } from "../../lib/types";
 import { hoursUntil } from "../../lib/format";
 import { Badge } from "./Badge";
 
@@ -62,6 +62,26 @@ export function DeadlineBadge({ deadline }: { deadline: string }) {
   return <Badge tone="accent">Open</Badge>;
 }
 
+/** A label only shows how similar a sentence is. It doesn't show that anyone copied. */
+export function SimilarityLabelBadge({ label }: { label: SimilarityLabel }) {
+  switch (label) {
+    case "Exact":
+      return <Badge tone="danger" dot>Exact</Badge>;
+    case "Paraphrase":
+      return <Badge tone="caution" dot>Paraphrase</Badge>;
+    case "Original":
+      return <Badge tone="success" dot>Original</Badge>;
+  }
+}
+
+/** The check status of a student's latest attempt. */
+export function SimilarityStatusBadge({ hasSubmission, summary }: { hasSubmission: boolean; summary?: SimilaritySummary }) {
+  if (!hasSubmission) return <Badge tone="neutral">No submission</Badge>;
+  if (!summary) return <Badge tone="neutral">Not checked</Badge>;
+  if (summary.report_status !== "ready") return <Badge tone="warning">Check again needed</Badge>;
+  if (summary.sentence_count === 0) return <Badge tone="neutral">No text to compare</Badge>;
+  return <Badge tone="accent">Report ready</Badge>;
+}
 
 /** How students can join a course. Never shows the code itself. */
 export function EnrollmentBadge({ open, requiresCode }: { open: boolean; requiresCode: boolean }) {

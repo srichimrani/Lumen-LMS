@@ -1,46 +1,14 @@
+
 from __future__ import annotations
 
 import json
 import sys
 
-import numpy as np
-from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
+from .metrics import best_threshold, metrics_at, majority_baseline
 
 from ..config import RESULTS_DIR
 from ..data.loaders import check_split_leakage, load_mrpc_splits
 from ..lexical import LexicalScorer
-
-
-def metrics_at(scores: np.ndarray, labels: np.ndarray, threshold: float) -> dict[str, float]:
-    predictions = (scores >= threshold).astype(int)
-    return {
-        "threshold": float(threshold),
-        "accuracy": float(accuracy_score(labels, predictions)),
-        "f1": float(f1_score(labels, predictions, zero_division=0)),
-        "roc_auc": float(roc_auc_score(labels, scores)),
-    }
-
-
-def best_threshold(scores: np.ndarray, labels: np.ndarray) -> float:
-    best_value = -1.0
-    best = 0.5
-    for threshold in np.round(np.linspace(0.0, 1.0, 101), 2):
-        value = f1_score(labels, (scores >= threshold).astype(int), zero_division=0)
-        if value >= best_value:
-            best_value = value
-            best = float(threshold)
-    return best
-
-
-def majority_baseline(train_labels: np.ndarray, labels: np.ndarray) -> dict[str, float]:
-    majority = int(round(float(np.mean(train_labels))))
-    predictions = np.full(len(labels), majority)
-    return {
-        "majority_label": majority,
-        "accuracy": float(accuracy_score(labels, predictions)),
-        "f1": float(f1_score(labels, predictions, zero_division=0)),
-        "roc_auc": 0.5,
-    }
 
 
 def run() -> dict:

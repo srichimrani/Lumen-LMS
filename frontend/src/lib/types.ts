@@ -173,6 +173,48 @@ export interface TeacherSubmission extends Submission {
   grade: Grade | null;
 }
 
+/** "pending_module_c" means the check was saved without a report, so it needs to be run again. */
+export type SimilarityReportStatus = "ready" | "pending_module_c";
+export type SimilarityLabel = "Exact" | "Paraphrase" | "Original";
+
+export interface SimilarityCheck {
+  submission_id: number;
+  checked_at: string;
+  sentence_count: number;
+  report_status: SimilarityReportStatus;
+}
+
+/** One saved check in the class overview. The percentages are null if there's no report. */
+export interface SimilaritySummary extends SimilarityCheck {
+  has_comparisons: boolean;
+  similar_pct: number | null;
+  new_pct: number | null;
+}
+
+/** How much of the work matches one student's submission to one assignment. The IDs are text. */
+export interface SimilaritySource {
+  student: string;
+  percent: number;
+  assignment_id?: string | null;
+  sentences?: number | null;
+}
+
+export interface SimilaritySentence {
+  text: string;
+  label: SimilarityLabel;
+  /** "student_id:assignment_id", or null for Original. */
+  source: string | null;
+  /** Exact uses a wording score. The others use a meaning score, so the two can't be compared. */
+  score: number;
+}
+
+export interface SimilarityReport {
+  similar_pct: number;
+  new_pct: number;
+  by_source: SimilaritySource[];
+  sentences: SimilaritySentence[];
+}
+
 export interface StudentRow {
   id: number;
   full_name: string;

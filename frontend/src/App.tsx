@@ -20,6 +20,8 @@ import TeacherAssignments from "./pages/teacher/Assignments";
 import AssignmentForm from "./pages/teacher/AssignmentForm";
 import TeacherSubmissions from "./pages/teacher/Submissions";
 import SubmissionDetail from "./pages/teacher/SubmissionDetail";
+import SimilarityOverview from "./pages/teacher/SimilarityOverview";
+import SimilarityReport from "./pages/teacher/SimilarityReport";
 import Students from "./pages/teacher/Students";
 import StudentDetail from "./pages/teacher/StudentDetail";
 import Courses from "./pages/teacher/Courses";
@@ -67,11 +69,13 @@ export default function App() {
                 <Route path="assignments/new" element={<AssignmentForm />} />
                 <Route path="assignments/:id" element={<TeacherAssignmentDetail />} />
                 <Route path="assignments/:id/edit" element={<AssignmentForm key="edit" />} />
+                <Route path="assignments/:id/similarity" element={<SimilarityOverview />} />
                 <Route path="courses" element={<Courses />} />
                 <Route path="courses/:id" element={<CourseDetail />} />
                 <Route path="students/:id" element={<StudentDetail />} />
                 <Route path="submissions" element={<TeacherSubmissions />} />
                 <Route path="submissions/:id" element={<SubmissionDetail />} />
+                <Route path="submissions/:id/similarity" element={<SimilarityReport />} />
                 <Route path="students" element={<Students />} />
                 <Route path="profile" element={<Profile />} />
                 <Route path="password" element={<ChangePassword />} />

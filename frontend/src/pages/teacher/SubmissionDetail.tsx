@@ -1,11 +1,11 @@
 import { Link, useParams } from "react-router-dom";
-import { Download, Eye, Mail } from "lucide-react";
+import { Download, Eye, FileSearch, Mail } from "lucide-react";
 import { GradePanel } from "../../components/GradePanel";
 import { api, ApiError } from "../../lib/api";
 import { duration, formatBytes, formatDateTime } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
 import { Badge } from "../../components/ui/Badge";
-import { buttonClass } from "../../components/ui/Button";
+import { buttonClass, ButtonLink } from "../../components/ui/Button";
 import { ErrorState } from "../../components/ui/Feedback";
 import { Avatar, DetailList, FileBadge, PageHeader, Section } from "../../components/ui/Layout";
 import { PageLoader } from "../../components/ui/Spinner";
@@ -37,6 +37,7 @@ export default function SubmissionDetail() {
         description={<>Submission by {s.student.full_name}</>}
         actions={
           <>
+            <ButtonLink to={`/teacher/submissions/${s.id}/similarity`} icon={<FileSearch size={15} />}>Similarity report</ButtonLink>
             {s.content_type === "application/pdf" && (
               <a href={api.teacher.fileUrl(s.id, true)} target="_blank" rel="noreferrer" className={buttonClass("secondary")}>
                 <Eye size={15} /> Preview

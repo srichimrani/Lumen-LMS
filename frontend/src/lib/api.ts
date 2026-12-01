@@ -11,6 +11,9 @@ import type {
   Grade,
   GradeInput,
   RosterRow,
+  SimilarityCheck,
+  SimilarityReport,
+  SimilaritySummary,
   StudentGradeRow,
   StudentPerformance,
   AssignmentInput,
@@ -169,6 +172,11 @@ export const api = {
     submissions: (q: { assignment_id?: number; student_id?: number; latest_only?: boolean } = {}) =>
       request<TeacherSubmission[]>("/teacher/submissions", { query: q }),
     submission: (id: number) => request<TeacherSubmission>(`/teacher/submissions/${id}`),
+    /** Saved checks for this assignment, including earlier attempts. Unchecked work isn't included. */
+    similarity: (assignmentId: number) => request<SimilaritySummary[]>(`/teacher/assignments/${assignmentId}/similarity`),
+    similarityReport: (submissionId: number) => request<SimilarityReport>(`/report/${submissionId}`),
+    /** This can be slow. The server runs one check at a time and returns 409 if it's busy. */
+    checkSimilarity: (submissionId: number) => request<SimilarityCheck>(`/check/${submissionId}`, { method: "POST" }),
     students: () => request<StudentRow[]>("/teacher/students"),
     student: (id: number) => request<StudentPerformance>(`/teacher/students/${id}`),
     fileUrl: (submissionId: number, inline = false) =>

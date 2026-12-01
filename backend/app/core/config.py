@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     enroll_code_max_attempts: int = 5
     enroll_code_window_minutes: int = 15
 
+    # PROVISIONAL similarity thresholds. They aren't proven to be accurate or safe, so teachers must
+    # review every match. Saved reports don't change with these settings, so run checks again.
+    # Exact (wording score): a design choice. Our datasets can't validate it.
+    similarity_exact_threshold: float = Field(default=0.80, gt=0, le=1, allow_inf_nan=False)
+    # Paraphrase (MiniLM cosine score): chosen on MRPC's validation data, which is news text, not
+    # student work. It still wrongly flagged many pairs (see results/mrpc_validation_seeds.md).
+    similarity_paraphrase_threshold: float = Field(default=0.74, gt=0, le=1, allow_inf_nan=False)
+
     @field_validator("upload_dir", mode="before")
     @classmethod
     def _resolve_upload_dir(cls, v: object) -> object:

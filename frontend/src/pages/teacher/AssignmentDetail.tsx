@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { CalendarClock, Download, Eye, EyeOff, Pencil, Search, Send, Trash2, Users } from "lucide-react";
+import { CalendarClock, Download, Eye, EyeOff, FileSearch, Pencil, Search, Send, Trash2, Users } from "lucide-react";
 import { api, ApiError } from "../../lib/api";
 import { dueLabel, formatDateTime, pluralize, relativeTime } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
@@ -80,6 +80,7 @@ export default function TeacherAssignmentDetail() {
         description={<><Link to={`/teacher/courses/${data.course.id}`} className="hover:text-accent">{data.course.code} · {data.course.name}</Link> · due {formatDateTime(data.deadline)}</>}
         actions={
           <>
+            <ButtonLink to={`/teacher/assignments/${id}/similarity`} icon={<FileSearch size={14} />}>Similarity</ButtonLink>
             <ButtonLink to={`/teacher/assignments/${id}/edit`} icon={<Pencil size={14} />}>Edit</ButtonLink>
             <Button variant={data.is_published ? "secondary" : "primary"} icon={data.is_published ? <EyeOff size={14} /> : <Send size={14} />} onClick={togglePublish} loading={toggling}>
               {data.is_published ? "Unpublish" : "Publish"}

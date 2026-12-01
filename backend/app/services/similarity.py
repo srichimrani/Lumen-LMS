@@ -19,8 +19,10 @@ from fastapi import HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.time import utcnow
 from app.models import Assignment, SimilarityCheck, Submission
+from app.schemas.similarity import ReportOut
 from app.services import storage
 from app.services.lms import latest_submissions
 
@@ -57,12 +59,40 @@ def exclusive_access() -> Iterator[None]:
         _lock.release()
 
 
-def build_report(matches: list[SentenceMatches]) -> Report | None:
-    """Module C connects here: return its Report for these matches.
+class InvalidReportError(Exception):
+    """The report couldn't be created, or isn't valid, so nothing was saved."""
 
-    Until then this returns None, so /report answers 409 instead of inventing labels or percentages.
+
+def build_report(matches: list[SentenceMatches]) -> Report:
+    """Create Module C's report from Module B's matches, using the provisional thresholds."""
+    from app.engine.aggregate import create_report
+    from app.engine.similarity import Thresholds
+
+    settings = get_settings()
+    thresholds = Thresholds(settings.similarity_exact_threshold, settings.similarity_paraphrase_threshold)
+    return create_report(matches, thresholds)
+
+
+def _valid_report(matches: list[SentenceMatches]) -> dict | None:
+    """Create a report and check it before it's saved.
+
+    Returns a copy that only contains normal Python values. Extra fields are left out, except in
+    `by_source` entries. Raises InvalidReportError if anything is wrong. Returns None only if
+    build_report() does, which means there's no report.
     """
-    return None
+    try:
+        report = build_report(matches)
+        if report is None:
+            return None
+        # Going through JSON rejects NaN, infinity and most NumPy values. NumPy's float64 becomes a
+        # normal float.
+        plain = json.loads(json.dumps(report, allow_nan=False))
+        checked = ReportOut.model_validate(plain, strict=True)  # strict: don't turn "0.9" into 0.9
+    except (TypeError, ValueError) as exc:  # includes Pydantic's ValidationError
+        raise InvalidReportError(str(exc)) from exc
+    if [s.text for s in checked.sentences] != [m["sentence"]["text"] for m in matches]:
+        raise InvalidReportError("The report's sentences don't match the checked sentences")
+    return checked.model_dump()
 
 
 def get_engine() -> tuple[Embedder, VectorStore]:
@@ -177,7 +207,7 @@ def _save(db: Session, submission_id: int, matches: list[SentenceMatches]) -> Si
     from app.engine.config import EMBEDDING_REVISION
 
     sources = sorted({int(c["source_assignment"]) for m in matches for c in m["candidates"]})
-    report = build_report(matches)
+    report = _valid_report(matches)  # before changing the database, so an error keeps the earlier check
     check = db.scalar(select(SimilarityCheck).where(SimilarityCheck.submission_id == submission_id))
     if check is None:
         check = SimilarityCheck(submission_id=submission_id)
@@ -231,6 +261,12 @@ def check_submission(db: Session, submission_id: int, teacher_id: int) -> Simila
         logger.exception("The similarity check of submission %s failed", submission_id)
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR, "The similarity check failed. Please try again."
+        ) from exc
+    except InvalidReportError as exc:
+        logger.exception("Couldn't create a valid similarity report for submission %s", submission_id)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "The similarity report couldn't be created, so nothing was saved. Please try again.",
         ) from exc
 
 

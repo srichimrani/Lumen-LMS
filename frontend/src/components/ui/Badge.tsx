@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { cn } from "../../lib/cn";
 
-type Tone = "neutral" | "accent" | "success" | "warning" | "danger";
+type Tone = "neutral" | "accent" | "success" | "warning" | "caution" | "danger";
 const tones: Record<Tone, string> = {
   neutral: "bg-subtle text-ink-2",
   accent: "bg-accent-soft text-accent-ink",
   success: "bg-ok-soft text-ok",
   warning: "bg-warn-soft text-warn",
+  caution: "bg-yellow-100 text-yellow-900",
   danger: "bg-danger-soft text-danger",
 };
 
